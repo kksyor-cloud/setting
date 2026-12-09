@@ -25,6 +25,11 @@ td.cell button.clr{position:absolute;right:1px;top:50%;transform:translateY(-50%
 td.cell button.clr:hover{color:#b00020}
 td.cell:focus-within{outline:2px solid #2f6fdb;outline-offset:-2px}
 td.cell.saving{background:#eef6ff}
+td.cell{background:#fff}
+body.editing td.cell{background:#fffbe6}
+body:not(.editing) td.cell input.pick{pointer-events:none}
+body:not(.editing) td.cell .disp{cursor:default}
+button.edit-on{background:#2f6fdb;color:#fff;border:1px solid #2f6fdb}
 .bar{margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 button.main{padding:8px 14px;font:inherit;cursor:pointer}
 #msg{font-size:13px;color:#555}
@@ -48,10 +53,11 @@ button.main{padding:8px 14px;font:inherit;cursor:pointer}
 </table>
 </div>
 <div class="bar">
+<button class="main" id="edit">편집</button>
 <button class="main" id="copy">표 복사 (엑셀용)</button>
 <span id="msg"></span>
 </div>
-<div class="hint">칸을 누르면 달력이 열립니다. 날짜를 고르면 바로 저장되고, 다른 사람 화면에는 5초 안에 반영됩니다. 지우려면 칸 오른쪽의 ×를 누르세요. 로그인은 필요 없습니다. 칸에 마우스를 올리면 마지막 수정자와 시각이 보입니다.</div>
+<div class="hint">화면은 보기 전용입니다. <b>편집</b> 버튼을 누르면 칸을 고칠 수 있습니다. 칸을 누르면 달력이 열리고, 날짜를 고르면 바로 저장되어 다른 사람 화면에는 5초 안에 반영됩니다. 지우려면 칸 오른쪽의 ×를 누르세요. 편집이 끝나면 <b>편집 끝</b>을 누르세요. 로그인은 필요 없습니다.</div>
 
 <script>
 // 처음 표시되는 기본값 (MM-DD). 저장된 값이 있으면 저장된 값을 우선합니다.
@@ -66,6 +72,7 @@ const DEF = {};
 const cellEls = {};
 let server = {};            // key -> {v, by, at} (서버에 저장된 칸만)
 let loaded = false;
+let editing = false;        // 편집 모드 여부 (보기 전용이 기본)
 
 const statusEl = document.getElementById("status");
 const msgEl = document.getElementById("msg");
@@ -106,13 +113,25 @@ function paint(key){
   el.pick.value = v;
   el.disp.textContent = v ? fmt(v) : "날짜 선택";
   el.disp.classList.toggle("empty", !v);
-  el.clr.hidden = !v;
+  el.pick.disabled = !editing;
+  el.clr.hidden = !editing || !v;
   const s = server[key];
   el.td.title = s && s.at
     ? "마지막 수정: " + (s.by || "익명") + " · " + new Date(s.at).toLocaleString("ko-KR")
     : "";
 }
 function paintAll(){ Object.keys(cellEls).forEach(paint); }
+
+function setEditing(on){
+  editing = on;
+  document.body.classList.toggle("editing", on);
+  const btn = document.getElementById("edit");
+  btn.textContent = on ? "편집 끝" : "편집";
+  btn.classList.toggle("edit-on", on);
+  msgEl.textContent = on ? "편집 중입니다. 칸을 누르면 날짜를 고를 수 있습니다." : "";
+  paintAll();
+}
+document.getElementById("edit").addEventListener("click", () => setEditing(!editing));
 
 async function load(){
   try {
