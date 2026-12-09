@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1블럭 지상층 세팅 현황</title>
+<style>
+body{font-family:"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;margin:16px;color:#222;background:#fff;font-size:14px}
+h1{font-size:18px;margin:0 0 4px}
+#status{font-size:12px;color:#666;margin-bottom:10px}
+#status.warn{color:#b00020}
+.top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:13px}
+.top input{padding:4px 6px;font:inherit;width:140px}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;min-width:860px;font-size:13px}
+th,td{border:1px solid #999;height:32px}
+th{background:#d9e1f2;font-weight:bold;text-align:center;padding:4px 6px}
+td.lbl{background:#f2f2f2;font-weight:bold;text-align:center;padding:4px 6px;white-space:nowrap}
+td.note{padding:4px 6px;text-align:left;background:#fafafa}
+td.cell{position:relative;text-align:center;padding:0;white-space:nowrap;min-width:84px;background:#fffbe6}
+td.cell .disp{display:block;padding:7px 14px 7px 6px;pointer-events:none}
+td.cell .disp.empty{color:#aaa}
+td.cell input.pick{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;border:0;padding:0;margin:0}
+td.cell button.clr{position:absolute;right:1px;top:50%;transform:translateY(-50%);z-index:2;border:0;background:transparent;color:#888;font-size:12px;cursor:pointer;padding:2px 4px}
+td.cell button.clr:hover{color:#b00020}
+td.cell:focus-within{outline:2px solid #2f6fdb;outline-offset:-2px}
+td.cell.saving{background:#eef6ff}
+.bar{margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button.main{padding:8px 14px;font:inherit;cursor:pointer}
+#msg{font-size:13px;color:#555}
+.hint{font-size:12px;color:#666;margin-top:8px;line-height:1.5}
+</style>
+</head>
+<body>
+<h1>1블럭 지상층 세팅 현황</h1>
+<div id="status">연결 중…</div>
+<div class="top">
+  <label for="name">내 이름(수정 기록용)</label>
+  <input id="name" type="text" maxlength="20" placeholder="예: 경수">
+</div>
+<div class="wrap">
+<table>
+<thead>
+<tr><th rowspan="2">구분</th><th colspan="4">A동</th><th colspan="4">B동</th><th colspan="4">C동</th><th rowspan="2">비고</th></tr>
+<tr><th>샵 제출</th><th>샵 승인</th><th>제작</th><th>반입</th><th>샵 제출</th><th>샵 승인</th><th>제작</th><th>반입</th><th>샵 제출</th><th>샵 승인</th><th>제작</th><th>반입</th></tr>
+</thead>
+<tbody id="body"></tbody>
+</table>
+</div>
+<div class="bar">
+<button class="main" id="copy">표 복사 (엑셀용)</button>
+<span id="msg"></span>
+</div>
+<div class="hint">칸을 누르면 달력이 열립니다. 날짜를 고르면 바로 저장되고, 다른 사람 화면에는 5초 안에 반영됩니다. 지우려면 칸 오른쪽의 ×를 누르세요. 로그인은 필요 없습니다. 칸에 마우스를 올리면 마지막 수정자와 시각이 보입니다.</div>
+
+<script>
+// 처음 표시되는 기본값 (MM-DD). 저장된 값이 있으면 저장된 값을 우선합니다.
+const rows = [
+  ["포스트 텐션", ["12-04","","","02-15"], ["12-04","","","03-15"], ["","","","04-15"], "지상 4층 시작"],
+  ["갱폼",        ["12-17","","","02-20"], ["","","","03-20"], ["","","","04-20"], "지상4층,5층,6층 구분"],
+  ["알폼",        ["12-15","","","01-15"], ["","","","02-15"], ["","","","03-15"], "지상 4층 시작"],
+  ["테이블폼",    ["12-22","","","01-20"], ["","","","02-20"], ["","","","03-20"], "지상 4층 시작"]
+];
+const API = "/api/cells";
+const DEF = {};
+const cellEls = {};
+let server = {};            // key -> {v, by, at} (서버에 저장된 칸만)
+let loaded = false;
+
+const statusEl = document.getElementById("status");
+const msgEl = document.getElementById("msg");
+const nameEl = document.getElementById("name");
+const tbody = document.getElementById("body");
+
+try { nameEl.value = localStorage.getItem("block1-name") || ""; } catch (e) {}
+nameEl.addEventListener("change", () => {
+  try { localStorage.setItem("block1-name", nameEl.value.trim()); } catch (e) {}
+});
+
+function setStatus(text, warn){
+  statusEl.textContent = text;
+  statusEl.classList.toggle("warn", !!warn);
+}
+// 연도는 달 기준으로 추정 (10~12월은 2026, 1~9월은 2027)
+function toIso(md){
+  if (!md) return "";
+  const [m, d] = md.split("-");
+  const y = +m >= 10 ? 2026 : 2027;
+  return y + "-" + m + "-" + d;
+}
+function fmt(iso){
+  if (!iso) return "";
+  const p = iso.split("-");
+  return p[1] + "월 " + p[2] + "일";
+}
+function valueOf(key){
+  if (server[key]) return server[key].v;
+  return DEF[key] ? toIso(DEF[key]) : "";
+}
+function paint(key){
+  const el = cellEls[key];
+  if (!el) return;
+  // 사용자가 달력을 열고 있는 칸은 다시 그리지 않습니다.
+  if (document.activeElement === el.pick) return;
+  const v = valueOf(key);
+  el.pick.value = v;
+  el.disp.textContent = v ? fmt(v) : "날짜 선택";
+  el.disp.classList.toggle("empty", !v);
+  el.clr.hidden = !v;
+  const s = server[key];
+  el.td.title = s && s.at
+    ? "마지막 수정: " + (s.by || "익명") + " · " + new Date(s.at).toLocaleString("ko-KR")
+    : "";
+}
+function paintAll(){ Object.keys(cellEls).forEach(paint); }
+
+async function load(){
+  try {
+    const r = await fetch(API, { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    server = j.cells || {};
+    loaded = true;
+    paintAll();
+    setStatus("실시간 공유 중 · " + new Date().toLocaleTimeString("ko-KR") + " 갱신");
+  } catch (e) {
+    setStatus("서버에 연결하지 못했습니다. 잠시 후 자동으로 다시 시도합니다.", true);
+  }
+}
+
+async function save(key, v){
+  const prev = server[key];
+  const el = cellEls[key];
+  const by = nameEl.value.trim();
+  server[key] = { v: v, by: by, at: new Date().toISOString() };
+  paint(key);
+  if (el) el.td.classList.add("saving");
+  try {
+    const r = await fetch(API + "/" + key, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ v: v, by: by })
+    });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw new Error(j.error || ("HTTP " + r.status));
+    }
+    const j = await r.json();
+    server[key] = j.cell;
+  } catch (e) {
+    if (prev) server[key] = prev; else delete server[key];
+    setStatus("저장 실패: " + e.message, true);
+  } finally {
+    if (el) el.td.classList.remove("saving");
+    paint(key);
+  }
+}
+
+// 표 만들기 (처음에는 기본값으로 그리고, 서버 값이 도착하면 덮어씁니다)
+rows.forEach((row, r) => {
+  const tr = document.createElement("tr");
+  const lbl = document.createElement("td");
+  lbl.className = "lbl";
+  lbl.textContent = row[0];
+  tr.appendChild(lbl);
+  for (let b = 0; b < 3; b++) {
+    row[b + 1].forEach((md, c) => {
+      const key = r + "-" + b + "-" + c;
+      DEF[key] = md;
+      const td = document.createElement("td");
+      td.className = "cell";
+      const disp = document.createElement("span");
+      disp.className = "disp";
+      const pick = document.createElement("input");
+      pick.type = "date";
+      pick.className = "pick";
+      pick.setAttribute("aria-label", row[0] + " " + ["A동","B동","C동"][b] + " " + ["샵 제출","샵 승인","제작","반입"][c]);
+      const clr = document.createElement("button");
+      clr.type = "button";
+      clr.className = "clr";
+      clr.textContent = "×";
+      clr.title = "날짜 지우기";
+      clr.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); save(key, ""); });
+      pick.addEventListener("click", () => { try { pick.showPicker(); } catch (e) {} });
+      pick.addEventListener("change", () => save(key, pick.value));
+      td.appendChild(disp);
+      td.appendChild(pick);
+      td.appendChild(clr);
+      cellEls[key] = { td: td, disp: disp, pick: pick, clr: clr };
+      tr.appendChild(td);
+      paint(key);
+    });
+  }
+  const note = document.createElement("td");
+  note.className = "note";
+  note.textContent = row[4];
+  tr.appendChild(note);
+  tbody.appendChild(tr);
+});
+
+load();
+setInterval(load, 5000);
+
+// 엑셀에 붙여넣을 수 있는 탭 구분 텍스트 복사
+document.getElementById("copy").addEventListener("click", async () => {
+  const lines = [
+    "1블럭 지상층 세팅 현황",
+    ["구분","A동","","","","B동","","","","C동","","","","비고"].join("\t"),
+    ["","샵 제출","샵 승인","제작","반입","샵 제출","샵 승인","제작","반입","샵 제출","샵 승인","제작","반입",""].join("\t")
+  ];
+  rows.forEach((row, r) => {
+    const cells = [row[0]];
+    for (let b = 0; b < 3; b++) {
+      for (let c = 0; c < 4; c++) cells.push(fmt(valueOf(r + "-" + b + "-" + c)));
+    }
+    cells.push(row[4]);
+    lines.push(cells.join("\t"));
+  });
+  try {
+    await navigator.clipboard.writeText(lines.join("\n"));
+    msgEl.textContent = "복사했습니다. 엑셀에 붙여넣으세요.";
+  } catch (e) {
+    msgEl.textContent = "복사에 실패했습니다. 표를 직접 드래그해 복사하세요.";
+  }
+});
+</script>
+</body>
+</html>

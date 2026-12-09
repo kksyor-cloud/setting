@@ -1,0 +1,14 @@
+name = "block1-setting"
+main = "src/worker.js"
+compatibility_date = "2026-01-01"
+
+# 정적 페이지(public/index.html)를 Worker와 같은 주소에서 제공합니다.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# 저장소(D1). `wrangler d1 create block1-setting` 실행 후 나온 database_id를 아래에 넣으세요.
+[[d1_databases]]
+binding = "DB"
+database_name = "block1-setting"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
