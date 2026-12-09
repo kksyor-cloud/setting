@@ -11,4 +11,4 @@ binding = "ASSETS"
 [[d1_databases]]
 binding = "DB"
 database_name = "block1-setting"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "96c5e813-3415-480e-8aee-4a5f9060ce81"
